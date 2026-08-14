@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ROADMAP AI CODER | Powered by Qwen3 Coder 30B & Ollama</title>
+  
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
+  
+  <!-- FontAwesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  
+  <!-- Highlight.js Theme & Library -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/tokyo-night-dark.min.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+  
+  <!-- Marked Markdown Parser -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.0/marked.min.js"></script>
+
+  <link rel="stylesheet" href="./src/styles/main.css" />
+</head>
+<body>
+  <div id="app" class="app-layout">
+    
+    <!-- LEFT SIDEBAR -->
+    <aside class="sidebar" id="sidebar">
+      <!-- Brand Header -->
+      <div class="sidebar-header">
+        <div class="brand-logo">
+          <div class="logo-icon">
+            <img src="/src/assets/roadmap-icon.png" alt="Roadmap" class="logo-icon-img" />
+          </div>
+          <div class="brand-text">
+            <h2>ROADMAP <span class="accent-text">AI CODER</span></h2>
+          </div>
+        </div>
+        <button class="icon-btn close-sidebar-btn" id="closeSidebarBtn" title="Close Sidebar">
+          <i class="fa-solid fa-sidebar"></i>
+        </button>
+      </div>
+
+      <!-- New Chat Button -->
+      <div class="sidebar-action">
+        <button class="btn btn-primary new-chat-btn" id="newChatBtn">
+          <i class="fa-solid fa-plus"></i>
+          <span>New Session</span>
+        </button>
+      </div>
+
+      <!-- Search & Conversation History -->
+      <div class="history-container">
+        <div class="history-header">
+          <span class="section-title">HISTORY</span>
+          <button class="text-btn clear-history-btn" id="clearHistoryBtn" title="Clear all history">Clear</button>
+        </div>
+        
+        <div class="history-search">
+          <i class="fa-solid fa-magnifying-glass search-icon"></i>
+          <input type="text" id="historySearchInput" placeholder="Search chats..." />
+        </div>
+
+        <div class="history-list" id="historyList">
+          <!-- Dynamically populated history sessions -->
+        </div>
+      </div>
+
+      <!-- Footer User Profile & System Status -->
+      <div class="sidebar-footer">
+        <div class="status-indicator-bar" id="backendStatusPill" title="Click to view connection settings">
+          <span class="status-dot online"></span>
+          <span class="status-text" id="statusText">FastAPI: Connected</span>
+          <i class="fa-solid fa-gear status-gear"></i>
+        </div>
+
+        <div class="user-profile-bar" id="userProfileBar">
+          <div class="avatar" id="userAvatar">
+            <i class="fa-solid fa-user-gear"></i>
+          </div>
+          <div class="user-info">
+            <div class="user-name" id="userName">Dev User</div>
+            <div class="user-email" id="userRole">FastAPI Auth • Logged In</div>
+          </div>
+          <button class="icon-btn auth-btn" id="authBtn" title="Login / Logout">
+            <i class="fa-solid fa-right-from-bracket"></i>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- MAIN CHAT AREA -->
+    <main class="main-content">
+      
+      <!-- Top Header -->
+      <header class="chat-header">
+        <div class="header-left">
+          <button class="icon-btn toggle-sidebar-btn" id="toggleSidebarBtn" title="Toggle Sidebar">
+            <i class="fa-solid fa-bars"></i>
+          </button>
+          
+          <div class="current-mode-info">
+            <span class="current-mode-badge" id="currentModeBadge">
+              <i class="fa-solid fa-comments"></i> Chat Mode
+            </span>
+          </div>
+        </div>
+
+        <div class="header-right">
+          <!-- Dark / Light Theme Toggle -->
+          <div class="theme-toggle-wrapper" title="Toggle Light / Dark Mode">
+            <i class="fa-solid fa-moon theme-icon"></i>
+            <label class="ios-toggle">
+              <input type="checkbox" id="themeToggle" />
+              <span class="ios-toggle-slider"></span>
+            </label>
+            <i class="fa-solid fa-sun theme-icon"></i>
+          </div>
+
+          <button class="btn btn-secondary icon-text-btn" id="exportChatBtn" title="Export Conversation">
+            <i class="fa-solid fa-download"></i>
+            <span>Export</span>
+          </button>
+          
+          <button class="btn btn-secondary icon-text-btn" id="openSettingsBtn" title="Backend Settings">
+            <i class="fa-solid fa-sliders"></i>
+            <span>Settings</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Mode Quick Action Banner / Parameters (Appears based on active mode) -->
+      <div class="mode-context-bar hidden" id="modeContextBar">
+        <!-- Dynamic mode-specific toolbar content inserted here -->
+      </div>
+
+      <!-- Chat Scrollable Body -->
+      <div class="chat-body" id="chatBody">
+        
+        <!-- Welcome Screen (Shown when session has no messages) -->
+        <div class="welcome-screen" id="welcomeScreen">
+          <div class="welcome-hero">
+            <div class="hero-icon">
+              <i class="fa-solid fa-code-compare"></i>
+            </div>
+            <h1>ROADMAP AI CODER</h1>
+            <p class="hero-subtitle">
+              High-performance Code Generation, Code Review, and SQL Optimization powered by 
+              <strong>Qwen3 Coder 30B</strong> &amp; <strong>FastAPI Architecture</strong>.
+            </p>
+            
+            <div class="architecture-pills">
+              <span class="arch-pill"><i class="fa-solid fa-globe"></i> Web Browser UI</span>
+              <span class="arch-arrow">➔</span>
+              <span class="arch-pill highlight"><i class="fa-solid fa-bolt"></i> FastAPI Backend</span>
+              <span class="arch-arrow">➔</span>
+              <span class="arch-pill ollama"><i class="fa-solid fa-cube"></i> Ollama (qwen3-coder:30b)</span>
+            </div>
+          </div>
+
+          <!-- Starter Prompt Cards -->
+          <div class="prompt-cards-grid">
+            
+            <div class="prompt-card" data-mode="codegen" data-prompt="Generate a complete FastAPI REST API with JWT Auth, Pydantic v2 schemas, rate limiting middleware, and SQLite database connection using SQLAlchemy.">
+              <div class="card-header">
+                <div class="card-icon codegen"><i class="fa-solid fa-code"></i></div>
+                <span class="card-tag">Code Generation</span>
+              </div>
+              <h3>FastAPI REST Service</h3>
+              <p>Build an async FastAPI service with JWT Authentication, schemas & SQLite connection.</p>
+              <div class="card-footer">
+                <span>Try prompt <i class="fa-solid fa-arrow-right"></i></span>
+              </div>
+            </div>
+
+            <div class="prompt-card" data-mode="review" data-prompt="Review the following Python code for security vulnerabilities, memory leaks, performance bottlenecks, and PEP8 adherence:
+
+```python
+import sqlite3
+
+def get_user_data(user_id):
+    conn = sqlite3.connect('app.db')
+    cursor = conn.cursor()
+    # Query execution
+    query = 'SELECT * FROM users WHERE id = ' + str(user_id)
+    cursor.execute(query)
+    data = cursor.fetchall()
+    return data
+```">
+              <div class="card-header">
+                <div class="card-icon review"><i class="fa-solid fa-shield-halved"></i></div>
+                <span class="card-tag">Code Review</span>
+              </div>
+              <h3>Security & Vulnerability Audit</h3>
+              <p>Audit Python code for SQL Injection risks, unclosed connections, and performance flaws.</p>
+              <div class="card-footer">
+                <span>Audit Code <i class="fa-solid fa-arrow-right"></i></span>
+              </div>
+            </div>
+
+            <div class="prompt-card" data-mode="sql" data-prompt="Optimize this PostgreSQL query to improve response time on a 5M row table:
+
+```sql
+SELECT u.id, u.username, COUNT(o.id) as total_orders, SUM(o.amount) as total_spent
+FROM users u
+LEFT JOIN orders o ON u.id = o.user_id
+WHERE o.created_at >= '2025-01-01' AND u.status = 'ACTIVE'
+GROUP BY u.id, u.username
+ORDER BY total_spent DESC
+LIMIT 50;
+```">
+              <div class="card-header">
+                <div class="card-icon sql"><i class="fa-solid fa-database"></i></div>
+                <span class="card-tag">SQL Optimization</span>
+              </div>
+              <h3>PostgreSQL Query Tuning</h3>
+              <p>Optimize slow SQL join queries with index recommendations and CTE execution plan.</p>
+              <div class="card-footer">
+                <span>Optimize SQL <i class="fa-solid fa-arrow-right"></i></span>
+              </div>
+            </div>
+
+            <div class="prompt-card" data-mode="chat" data-prompt="Explain how Ollama serves Qwen3 Coder 30B locally, including KV cache quantization, GPU offloading, and FastAPI streaming integration.">
+              <div class="card-header">
+                <div class="card-icon chat"><i class="fa-solid fa-brain"></i></div>
+                <span class="card-tag">Architecture Chat</span>
+              </div>
+              <h3>Qwen3 &amp; Ollama Deep Dive</h3>
+              <p>Understand model quantization, context window tuning, and FastAPI stream setup.</p>
+              <div class="card-footer">
+                <span>Ask Qwen <i class="fa-solid fa-arrow-right"></i></span>
+              </div>
+            </div>
+
+          </div>
+        </div>
+
+        <!-- Dynamic Message List -->
+        <div class="messages-container" id="messagesContainer">
+          <!-- User and Assistant message bubbles rendered dynamically -->
+        </div>
+      </div>
+
+      <!-- Bottom Chat Input Footer -->
+      <footer class="chat-input-footer">
+        <div class="input-container">
+          
+          <div class="input-box-wrapper">
+            <div class="input-plus-wrapper">
+              <button class="icon-btn tool-btn" id="inputPlusBtn" title="Add">
+                <i class="fa-solid fa-plus"></i>
+              </button>
+              <div class="plus-menu hidden" id="plusMenu">
+                <button type="button" class="plus-menu-item" id="plusAddFiles">
+                  <i class="fa-solid fa-paperclip"></i> Add photos &amp; files
+                </button>
+                <button type="button" class="plus-menu-item" id="plusWebSearch" disabled title="Coming soon">
+                  <i class="fa-solid fa-globe"></i> Web search <span class="soon-badge">Soon</span>
+                </button>
+                <button type="button" class="plus-menu-item" id="plusCreateImage" disabled title="Coming soon">
+                  <i class="fa-solid fa-image"></i> Create image <span class="soon-badge">Soon</span>
+                </button>
+                <button type="button" class="plus-menu-item" id="plusDeepResearch" disabled title="Coming soon">
+                  <i class="fa-solid fa-magnifying-glass-chart"></i> Deep research <span class="soon-badge">Soon</span>
+                </button>
+              </div>
+            </div>
+            <input type="file" id="fileAttachInput" class="hidden" accept=".txt,.js,.ts,.py,.java,.json,.md,.sql,.html,.css,.jsx,.tsx,.go,.rb,.php,.c,.cpp,.h,.yaml,.yml,.log" />
+
+            <textarea
+              id="userPromptInput"
+              placeholder="Ask Qwen3 Coder anything about programming, code review, or SQL optimization..."
+              rows="1"
+            ></textarea>
+
+            <button class="send-btn" id="sendPromptBtn" title="Send Message (Enter)">
+              <i class="fa-solid fa-arrow-up"></i>
+            </button>
+
+            <button class="stop-btn hidden" id="stopStreamBtn" title="Stop Generation">
+              <i class="fa-solid fa-square"></i>
+            </button>
+          </div>
+
+          <div class="footer-meta">
+            <div class="input-select-wrapper" title="Select Model">
+              <i class="fa-solid fa-microchip"></i>
+              <select id="modelSelectorInput" class="model-select">
+                <option value="qwen3-coder:30b">qwen3-coder:30b</option>
+                <option value="qwen2.5-coder:14b">qwen2.5-coder:14b</option>
+                <option value="qwen2.5-coder:7b">qwen2.5-coder:7b</option>
+              </select>
+            </div>
+
+            <div class="input-select-wrapper" title="Select Mode">
+              <i class="fa-solid fa-layer-group"></i>
+              <select id="modeSelectorInput" class="model-select">
+                <option value="chat">Chat with Qwen</option>
+                <option value="codegen">Code Generation</option>
+                <option value="review">Code Review</option>
+                <option value="sql">SQL Optimization</option>
+              </select>
+            </div>
+          </div>
+
+        </div>
+      </footer>
+
+    </main>
+
+    <!-- MODAL: LOGIN / AUTHENTICATION -->
+    <div class="modal-overlay hidden" id="authModal">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div class="modal-title">
+            <i class="fa-solid fa-user-shield"></i>
+            <span>Roadmap AI Account Authentication</span>
+          </div>
+          <button class="icon-btn close-modal-btn" data-close="authModal">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+        
+        <div class="modal-body">
+          <div class="auth-tabs">
+            <button class="auth-tab-btn active" id="tabLogin">Sign In</button>
+            <button class="auth-tab-btn" id="tabRegister">Register</button>
+          </div>
+
+          <form id="authForm" class="auth-form auth-form-centered">
+            <div class="form-group">
+              <label for="authEmail">Email / Username</label>
+              <div class="input-with-icon">
+                <i class="fa-solid fa-envelope"></i>
+                <input type="email" id="authEmail" required placeholder="user@roadmap.ai" />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="authPassword" id="authPasswordLabel">Password</label>
+              <div class="input-with-icon">
+                <i class="fa-solid fa-lock"></i>
+                <input type="password" id="authPassword" required placeholder="••••••••" />
+              </div>
+              <button type="button" class="forgot-password-link forgot-password-below" id="forgotPasswordBtn">Forgot password?</button>
+            </div>
+
+            <div class="auth-status-msg hidden" id="authStatusMsg"></div>
+
+            <button type="submit" class="btn btn-primary full-width" id="authSubmitBtn">
+              <i class="fa-solid fa-right-to-bracket"></i> Sign In
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: BACKEND & MODEL SETTINGS -->
+    <div class="modal-overlay hidden" id="settingsModal">
+      <div class="modal-card wide">
+        <div class="modal-header">
+          <div class="modal-title">
+            <i class="fa-solid fa-sliders"></i>
+            <span>Architecture &amp; Engine Configuration</span>
+          </div>
+          <button class="icon-btn close-modal-btn" data-close="settingsModal">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+        
+        <div class="modal-body grid-2">
+          
+          <div class="settings-column">
+            <h3><i class="fa-solid fa-server"></i> FastAPI Backend Settings</h3>
+
+            <div class="form-group">
+              <label for="backendModeSelect">Active Backend Mode</label>
+              <select id="backendModeSelect" class="select-input">
+                <option value="fastapi">⚡ FastAPI Backend (Port 8000)</option>
+                <option value="ollama">🦙 Direct Ollama API (Port 11434)</option>
+                <option value="demo">✨ Interactive Engine (Demo)</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="settingFastApiUrl">FastAPI Endpoint Base URL</label>
+              <input type="text" id="settingFastApiUrl" value="http://localhost:8000/api/v1" />
+              <span class="help-text">Base URL for FastAPI authentication, history, and completions API.</span>
+            </div>
+
+            <div class="form-group">
+              <label for="settingOllamaUrl">Direct Ollama API Endpoint</label>
+              <input type="text" id="settingOllamaUrl" value="http://localhost:11434" />
+              <span class="help-text">Fallback direct endpoint if bypassing FastAPI backend layer.</span>
+            </div>
+
+            <div class="form-group">
+              <label for="settingAuthToken">JWT Auth Token</label>
+              <input type="text" id="settingAuthToken" placeholder="Bearer eyJhbGciOi..." readonly />
+            </div>
+          </div>
+
+          <div class="settings-column">
+            <h3><i class="fa-solid fa-microchip"></i> Model Parameters</h3>
+            
+            <div class="form-group">
+              <label for="settingModelName">Ollama Model Target</label>
+              <input type="text" id="settingModelName" value="qwen3-coder:30b" />
+            </div>
+
+            <div class="form-group">
+              <label>Temperature (<span id="tempValueDisplay">0.2</span>)</label>
+              <input type="range" id="settingTemperature" min="0" max="1" step="0.05" value="0.2" />
+              <span class="help-text">Lower values (0.1 - 0.2) recommended for code generation &amp; SQL tuning.</span>
+            </div>
+
+            <div class="form-group">
+              <label for="settingSystemPrompt">Default System Prompt</label>
+              <textarea id="settingSystemPrompt" rows="4">You are ROADMAP AI CODER, an expert AI software architect and coding assistant specialized in high-performance Python, FastAPI, SQL optimization, software design patterns, and security code reviews. Provide clean, production-ready code with concise explanations.</textarea>
+            </div>
+          </div>
+
+        </div>
+
+        <div class="modal-footer flex-between">
+          <button class="btn btn-secondary" id="testConnectionBtn">
+            <i class="fa-solid fa-network-wired"></i> Test Connection
+          </button>
+
+          <div>
+            <button class="btn btn-secondary close-modal-btn" data-close="settingsModal">Cancel</button>
+            <button class="btn btn-primary" id="saveSettingsBtn">Save Configuration</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: DIFF & CODE PREVIEW -->
+    <div class="modal-overlay hidden" id="codeDiffModal">
+      <div class="modal-card extra-wide">
+        <div class="modal-header">
+          <div class="modal-title">
+            <i class="fa-solid fa-code-compare"></i>
+            <span id="diffModalTitle">Code Refactoring &amp; Diff Comparison</span>
+          </div>
+          <button class="icon-btn close-modal-btn" data-close="codeDiffModal">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+        
+        <div class="modal-body diff-view-body">
+          <div class="diff-split-container">
+            <div class="diff-pane original">
+              <div class="pane-header">
+                <span>Original Code</span>
+                <span class="badge badge-warning">Before Audit</span>
+              </div>
+              <pre><code id="diffOriginalCode" class="language-python"># Original code will be rendered here</code></pre>
+            </div>
+            
+            <div class="diff-pane optimized">
+              <div class="pane-header">
+                <span>Optimized Code (Qwen3 Coder 30B)</span>
+                <span class="badge badge-success">Refactored</span>
+              </div>
+              <pre><code id="diffOptimizedCode" class="language-python"># Optimized code will be rendered here</code></pre>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer flex-between">
+          <span class="small-text"><i class="fa-solid fa-circle-check"></i> Optimized for readability, memory efficiency, and security standard compliance.</span>
+          <button class="btn btn-primary" id="copyOptimizedCodeBtn">
+            <i class="fa-solid fa-copy"></i> Copy Refactored Code
+          </button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Main Application Script -->
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>
