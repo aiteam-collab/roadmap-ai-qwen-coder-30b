@@ -770,6 +770,7 @@ kbd {
   font-size: 14px;
   line-height: 1.6;
   position: relative;
+  overflow-wrap: anywhere;
 }
 
 .message-row.user .message-bubble {
@@ -886,6 +887,44 @@ kbd {
   font-size: 11px;
   font-family: var(--font-code);
   color: var(--text-muted);
+}
+
+.message-actions {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  opacity: 0;
+  transition: opacity var(--transition-fast);
+}
+
+.message-row:hover .message-actions {
+  opacity: 1;
+}
+
+.message-time {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-right: 4px;
+}
+
+.msg-action-btn {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.msg-action-btn:hover {
+  background-color: var(--bg-card-hover);
+  color: var(--text-primary);
 }
 
 /* FLOATING CHAT INPUT FOOTER */
@@ -1262,4 +1301,49 @@ kbd {
 }
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.3);
+}
+
+/* Background Generation Toasts */
+.toast-container {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 10px;
+  z-index: 200;
+  max-width: 320px;
+}
+
+.toast {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.4;
+  cursor: pointer;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  animation: toast-in 0.25s ease;
+}
+
+.toast:hover {
+  background-color: var(--bg-card-hover);
+}
+
+.toast i {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.toast.toast-success i { color: var(--accent-emerald); }
+.toast.toast-error i { color: var(--accent-rose); }
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translateX(24px); }
+  to { opacity: 1; transform: translateX(0); }
 }

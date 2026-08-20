@@ -69,13 +69,13 @@
 
       <!-- Footer User Profile & System Status -->
       <div class="sidebar-footer">
-        <div class="status-indicator-bar" id="backendStatusPill" title="Click to view connection settings">
+        <div class="status-indicator-bar hidden" id="backendStatusPill" title="Click to view connection settings">
           <span class="status-dot online"></span>
           <span class="status-text" id="statusText">FastAPI: Connected</span>
           <i class="fa-solid fa-gear status-gear"></i>
         </div>
 
-        <div class="user-profile-bar" id="userProfileBar">
+        <div class="user-profile-bar hidden" id="userProfileBar">
           <div class="avatar" id="userAvatar">
             <i class="fa-solid fa-user-gear"></i>
           </div>
@@ -87,6 +87,10 @@
             <i class="fa-solid fa-right-from-bracket"></i>
           </button>
         </div>
+
+        <button class="btn btn-primary full-width" id="guestLoginBtn">
+          <i class="fa-solid fa-right-to-bracket"></i> Login
+        </button>
       </div>
     </aside>
 
@@ -477,6 +481,9 @@ LIMIT 50;
         </div>
       </div>
     </div>
+
+    <!-- Background Generation Notifications -->
+    <div class="toast-container" id="toastContainer"></div>
 
   </div>
 

@@ -13,8 +13,7 @@ const state = {
   systemPrompt: 'You are ROADMAP AI CODER, an expert AI software architect and coding assistant specialized in high-performance Python, FastAPI, SQL optimization, software design patterns, and security code reviews. Provide clean, production-ready code with concise explanations.',
   authToken: localStorage.getItem('roadmap_auth_token') || null,
   userEmail: localStorage.getItem('roadmap_user_email') || null,
-  isGenerating: false,
-  abortController: null,
+  activeStreams: {}, // sessionId -> { fullText, startTime, ttft, textElement, row, controller }
   currentSessionId: null,
   sessions: JSON.parse(localStorage.getItem('roadmap_sessions') || '[]'),
   authMode: 'login', // 'login' | 'register'
@@ -110,6 +109,7 @@ function initDOMElements() {
   DOM.authModal = document.getElementById('authModal');
   DOM.authBtn = document.getElementById('authBtn');
   DOM.userProfileBar = document.getElementById('userProfileBar');
+  DOM.guestLoginBtn = document.getElementById('guestLoginBtn');
   DOM.userName = document.getElementById('userName');
   DOM.userRole = document.getElementById('userRole');
   DOM.authForm = document.getElementById('authForm');
@@ -140,6 +140,7 @@ function initDOMElements() {
   DOM.diffOptimizedCode = document.getElementById('diffOptimizedCode');
   DOM.copyOptimizedCodeBtn = document.getElementById('copyOptimizedCodeBtn');
   DOM.exportChatBtn = document.getElementById('exportChatBtn');
+  DOM.toastContainer = document.getElementById('toastContainer');
 }
 
 // Marked Markdown Config
@@ -232,6 +233,7 @@ function initEventListeners() {
     handleLogout();
   });
   DOM.userProfileBar?.addEventListener('click', () => DOM.authModal.classList.remove('hidden'));
+  DOM.guestLoginBtn?.addEventListener('click', () => DOM.authModal.classList.remove('hidden'));
 
   // Auth Tab Switching (Sign In / Register)
   DOM.tabLogin?.addEventListener('click', () => switchAuthTab('login'));
@@ -316,6 +318,12 @@ function loadOrCreateSession() {
 }
 
 function createNewSession() {
+  const current = getCurrentSession();
+  if (current && current.messages.length === 0) {
+    // Already on an unused empty session - don't create a duplicate
+    return;
+  }
+
   const newSession = {
     id: 'session_' + Date.now(),
     title: 'New Session',
@@ -334,9 +342,9 @@ function getCurrentSession() {
   return state.sessions.find(s => s.id === state.currentSessionId);
 }
 
-function saveSessionsToStorage() {
+function saveSessionsToStorage(session) {
   localStorage.setItem('roadmap_sessions', JSON.stringify(state.sessions));
-  syncSessionToBackend(getCurrentSession());
+  syncSessionToBackend(session || getCurrentSession());
 }
 
 // Push the active session to the FastAPI backend so it's tied to the logged-in account
@@ -410,6 +418,10 @@ function renderHistoryList(filterQuery = '') {
 }
 
 function deleteSession(sessionId) {
+  if (state.activeStreams[sessionId]) {
+    state.activeStreams[sessionId].controller.abort();
+    delete state.activeStreams[sessionId];
+  }
   state.sessions = state.sessions.filter(s => s.id !== sessionId);
   if (state.currentSessionId === sessionId) {
     state.currentSessionId = state.sessions[0]?.id || null;
@@ -431,7 +443,9 @@ function renderCurrentSessionMessages() {
   const session = getCurrentSession();
   DOM.messagesContainer.innerHTML = '';
 
-  if (!session || session.messages.length === 0) {
+  const activeStream = session ? state.activeStreams[session.id] : null;
+
+  if (!session || (session.messages.length === 0 && !activeStream)) {
     DOM.welcomeScreen.classList.remove('hidden');
     DOM.messagesContainer.classList.add('hidden');
     return;
@@ -440,20 +454,40 @@ function renderCurrentSessionMessages() {
   DOM.welcomeScreen.classList.add('hidden');
   DOM.messagesContainer.classList.remove('hidden');
 
-  session.messages.forEach(msg => {
-    appendMessageUI(msg.role, msg.content, msg.metrics, false);
+  session.messages.forEach((msg, idx) => {
+    appendMessageUI(msg.role, msg.content, msg.metrics, msg.timestamp, idx);
   });
 
+  // If this session has a generation still running in the background, resume showing it live
+  if (activeStream) {
+    const placeholder = activeStream.fullText || '<i class="fa-solid fa-spinner fa-spin"></i> Connecting to Qwen3 Coder 30B...';
+    const row = appendMessageUI('assistant', placeholder);
+    activeStream.row = row;
+    activeStream.textElement = row.querySelector('.message-text');
+  }
+
+  updateGeneratingUIForCurrentSession();
   scrollToBottom();
 }
 
-function appendMessageUI(role, content, metrics = null, animate = false) {
+function appendMessageUI(role, content, metrics = null, timestamp = null, messageIndex = null) {
   const row = document.createElement('div');
   row.className = `message-row ${role}`;
 
   const avatarIcon = role === 'user' ? 'fa-user' : 'fa-robot';
-  
+
   let formattedContent = role === 'assistant' ? marked.parse(content) : escapeHTML(content);
+
+  // Action row (time / copy / retry) only shown for finalized messages, not the transient
+  // "Connecting..." placeholder shown while a response is still streaming in.
+  const timeLabel = timestamp ? formatMessageTime(timestamp) : '';
+  const actionsHtml = timestamp ? `
+    <div class="message-actions">
+      <span class="message-time">${timeLabel}</span>
+      <button class="msg-action-btn copy-msg-btn" title="Copy"><i class="fa-solid fa-copy"></i></button>
+      <button class="msg-action-btn retry-msg-btn" title="Retry"><i class="fa-solid fa-rotate-right"></i></button>
+    </div>
+  ` : '';
 
   row.innerHTML = `
     <div class="message-avatar">
@@ -468,14 +502,32 @@ function appendMessageUI(role, content, metrics = null, animate = false) {
           <span><i class="fa-solid fa-microchip"></i> ${metrics.model || state.modelName}</span>
         </div>
       ` : ''}
+      ${actionsHtml}
     </div>
   `;
 
   DOM.messagesContainer.appendChild(row);
   attachCodeBlockButtons(row);
+
+  const copyBtn = row.querySelector('.copy-msg-btn');
+  copyBtn?.addEventListener('click', () => {
+    navigator.clipboard.writeText(content).catch(() => {});
+    copyBtn.innerHTML = '<i class="fa-solid fa-check"></i>';
+    setTimeout(() => { copyBtn.innerHTML = '<i class="fa-solid fa-copy"></i>'; }, 1500);
+  });
+
+  const retryBtn = row.querySelector('.retry-msg-btn');
+  retryBtn?.addEventListener('click', () => {
+    if (messageIndex != null) retryMessage(state.currentSessionId, messageIndex);
+  });
+
   scrollToBottom();
 
   return row;
+}
+
+function formatMessageTime(timestamp) {
+  return new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
 function attachCodeBlockButtons(container) {
@@ -516,6 +568,9 @@ function scrollToBottom() {
 }
 
 // SEND MESSAGE CONTROLLER
+// Generations are tracked per-session (state.activeStreams) rather than globally, so
+// switching sessions or opening a new one never interrupts a response still in flight -
+// it keeps streaming in the background and is saved to the RIGHT session when it completes.
 async function sendMessage() {
   const promptText = DOM.userPromptInput.value.trim();
 
@@ -524,6 +579,9 @@ async function sendMessage() {
   const session = getCurrentSession();
   if (!session) return;
 
+  const targetSessionId = session.id;
+  if (state.activeStreams[targetSessionId]) return; // already generating in this session
+
   // Title generation if first message
   if (session.messages.length === 0) {
     session.title = promptText.slice(0, 30) + '...';
@@ -531,168 +589,265 @@ async function sendMessage() {
   }
 
   // Push User Message
-  session.messages.push({ role: 'user', content: promptText });
-  saveSessionsToStorage();
+  session.messages.push({ role: 'user', content: promptText, timestamp: Date.now() });
+  saveSessionsToStorage(session);
 
   DOM.welcomeScreen.classList.add('hidden');
   DOM.messagesContainer.classList.remove('hidden');
-  appendMessageUI('user', promptText);
+  appendMessageUI('user', promptText, null, session.messages[session.messages.length - 1].timestamp, session.messages.length - 1);
 
   // Clear Inputs
   DOM.userPromptInput.value = '';
   autoResizeTextarea();
 
-  // Create Assistant Streaming Shell
-  state.isGenerating = true;
-  toggleGeneratingUI(true);
+  startGeneration(targetSessionId);
+}
 
-  const assistantRow = appendMessageUI('assistant', '<i class="fa-solid fa-spinner fa-spin"></i> Connecting to Qwen3 Coder 30B...');
-  const messageTextEl = assistantRow.querySelector('.message-text');
+// Retry a message: for a user message, resend it as-is; for an assistant message,
+// regenerate it. Both converge on truncating history back to the last user message
+// and starting a fresh generation from there.
+function retryMessage(sessionId, messageIndex) {
+  const session = state.sessions.find(s => s.id === sessionId);
+  if (!session || state.activeStreams[sessionId] || messageIndex == null) return;
 
-  const startTime = Date.now();
+  const msg = session.messages[messageIndex];
+  if (!msg) return;
 
-  try {
-    state.abortController = new AbortController();
+  const truncateAt = msg.role === 'user' ? messageIndex + 1 : messageIndex;
+  session.messages = session.messages.slice(0, truncateAt);
+  saveSessionsToStorage(session);
 
-    if (state.backendMode === 'fastapi') {
-      await sendFastApiRequest(session.messages, messageTextEl, startTime, assistantRow);
-    } else if (state.backendMode === 'ollama') {
-      await sendOllamaDirectRequest(session.messages, messageTextEl, startTime, assistantRow);
-    } else {
-      await sendSimulatedDemoResponse(promptText, messageTextEl, startTime, assistantRow);
-    }
-
-  } catch (err) {
-    if (err.name !== 'AbortError') {
-      messageTextEl.innerHTML = `<div class="metric-badge sec-fail"><i class="fa-solid fa-triangle-exclamation"></i> Error: ${escapeHTML(err.message)}</div><p>Ensure FastAPI backend (<code>http://localhost:8000</code>) or Ollama is running.</p>`;
-    } else {
-      messageTextEl.innerHTML += `<p class="help-text"><em>Generation stopped by user.</em></p>`;
-    }
-  } finally {
-    state.isGenerating = false;
-    toggleGeneratingUI(false);
+  if (state.currentSessionId === sessionId) {
+    renderCurrentSessionMessages();
   }
+
+  startGeneration(sessionId);
+}
+
+// Kicks off (or restarts) generation of an assistant reply for a session's current
+// message history. Used by both sendMessage() and retryMessage().
+function startGeneration(sessionId) {
+  const session = state.sessions.find(s => s.id === sessionId);
+  if (!session || state.activeStreams[sessionId]) return;
+
+  const isCurrent = state.currentSessionId === sessionId;
+  const assistantRow = isCurrent
+    ? appendMessageUI('assistant', '<i class="fa-solid fa-spinner fa-spin"></i> Connecting to Qwen3 Coder 30B...')
+    : null;
+
+  state.activeStreams[sessionId] = {
+    fullText: '',
+    startTime: Date.now(),
+    ttft: 0,
+    textElement: assistantRow ? assistantRow.querySelector('.message-text') : null,
+    row: assistantRow,
+    controller: new AbortController()
+  };
+
+  updateGeneratingUIForCurrentSession();
+
+  // Intentionally not awaited - this keeps generating independently of whatever
+  // session the user navigates to next.
+  if (state.backendMode === 'fastapi') {
+    sendFastApiRequest(session.messages, sessionId);
+  } else if (state.backendMode === 'ollama') {
+    sendOllamaDirectRequest(session.messages, sessionId);
+  } else {
+    const lastUserMsg = [...session.messages].reverse().find(m => m.role === 'user');
+    sendSimulatedDemoResponse(lastUserMsg ? lastUserMsg.content : '', sessionId);
+  }
+}
+
+// Appends a streamed text chunk to a session's in-progress generation, updating the
+// live DOM only if that session is the one currently being viewed.
+function appendStreamChunk(sessionId, textPiece) {
+  const s = state.activeStreams[sessionId];
+  if (!s) return;
+
+  s.fullText += textPiece;
+  if (!s.ttft) s.ttft = Date.now() - s.startTime;
+
+  if (state.currentSessionId === sessionId) {
+    s.textElement.innerHTML = marked.parse(s.fullText);
+    attachCodeBlockButtons(s.row);
+    scrollToBottom();
+  }
+}
+
+// Finalizes a session's generation: saves the message to the CORRECT session
+// (not whatever session happens to be open right now), and notifies via toast
+// if the user has since navigated away from it.
+function finishStream(sessionId, opts = {}) {
+  const s = state.activeStreams[sessionId];
+  if (!s) return;
+
+  const session = state.sessions.find(sess => sess.id === sessionId);
+  const isCurrent = state.currentSessionId === sessionId;
+  delete state.activeStreams[sessionId];
+
+  if (opts.errorMessage) {
+    if (isCurrent) {
+      s.textElement.innerHTML = `<div class="metric-badge sec-fail"><i class="fa-solid fa-triangle-exclamation"></i> Error: ${escapeHTML(opts.errorMessage)}</div><p>Ensure FastAPI backend (<code>http://localhost:8000</code>) or Ollama is running.</p>`;
+    } else if (session) {
+      showToast('error', `Generation failed in "${session.title}"`, () => jumpToSession(sessionId));
+    }
+    updateGeneratingUIForCurrentSession();
+    return;
+  }
+
+  if (opts.aborted) {
+    if (isCurrent) {
+      s.textElement.innerHTML += `<p class="help-text"><em>Generation stopped by user.</em></p>`;
+    }
+    updateGeneratingUIForCurrentSession();
+    return;
+  }
+
+  if (!session) { updateGeneratingUIForCurrentSession(); return; } // session was deleted mid-stream
+
+  const tokens = Math.round(s.fullText.length / 4);
+  const elapsedSec = (Date.now() - s.startTime) / 1000;
+  const speed = Math.round(tokens / (elapsedSec || 1));
+  const metrics = { speed, time: s.ttft || 280, model: state.modelName };
+
+  session.messages.push({ role: 'assistant', content: s.fullText, metrics, timestamp: Date.now() });
+  saveSessionsToStorage(session);
+
+  if (isCurrent) {
+    renderCurrentSessionMessages();
+  } else {
+    renderHistoryList();
+    showToast('success', `Response ready in "${session.title}"`, () => jumpToSession(sessionId));
+  }
+
+  updateGeneratingUIForCurrentSession();
+}
+
+function updateGeneratingUIForCurrentSession() {
+  toggleGeneratingUI(!!state.activeStreams[state.currentSessionId]);
+}
+
+function jumpToSession(sessionId) {
+  state.currentSessionId = sessionId;
+  renderHistoryList();
+  renderCurrentSessionMessages();
+}
+
+function showToast(type, message, onClick) {
+  const toast = document.createElement('div');
+  toast.className = `toast toast-${type}`;
+  const icon = type === 'success' ? 'fa-circle-check' : 'fa-triangle-exclamation';
+  toast.innerHTML = `<i class="fa-solid ${icon}"></i><span>${escapeHTML(message)}</span>`;
+  toast.addEventListener('click', () => {
+    onClick?.();
+    toast.remove();
+  });
+  DOM.toastContainer.appendChild(toast);
+  setTimeout(() => toast.remove(), 8000);
 }
 
 // FASTAPI BACKEND API STACK
-async function sendFastApiRequest(messages, textElement, startTime, messageRow) {
-  const response = await fetch(`${state.fastApiUrl}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(state.authToken ? { 'Authorization': `Bearer ${state.authToken}` } : {})
-    },
-    body: JSON.stringify({
-      model: state.modelName,
-      messages: messages,
-      temperature: state.temperature,
-      mode: state.currentMode
-    }),
-    signal: state.abortController.signal
-  });
+async function sendFastApiRequest(messages, sessionId) {
+  const s = state.activeStreams[sessionId];
+  try {
+    const response = await fetch(`${state.fastApiUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(state.authToken ? { 'Authorization': `Bearer ${state.authToken}` } : {})
+      },
+      body: JSON.stringify({
+        model: state.modelName,
+        messages: messages,
+        temperature: state.temperature,
+        mode: state.currentMode
+      }),
+      signal: s.controller.signal
+    });
 
-  if (!response.ok) {
-    const errData = await response.json().catch(() => ({ detail: response.statusText }));
-    throw new Error(errData.detail || `FastAPI error ${response.status}`);
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({ detail: response.statusText }));
+      throw new Error(errData.detail || `FastAPI error ${response.status}`);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      appendStreamChunk(sessionId, decoder.decode(value));
+    }
+
+    finishStream(sessionId);
+  } catch (err) {
+    finishStream(sessionId, err.name === 'AbortError' ? { aborted: true } : { errorMessage: err.message });
   }
-
-  // Handle Stream or JSON
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let fullText = '';
-  let ttft = 0;
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-
-    if (!ttft) ttft = Date.now() - startTime;
-
-    const chunk = decoder.decode(value);
-    fullText += chunk;
-    textElement.innerHTML = marked.parse(fullText);
-    attachCodeBlockButtons(messageRow);
-    scrollToBottom();
-  }
-
-  // Record Session Assistant Message
-  const session = getCurrentSession();
-  const tokens = Math.round(fullText.length / 4);
-  const elapsedSec = (Date.now() - startTime) / 1000;
-  const speed = Math.round(tokens / (elapsedSec || 1));
-
-  const metrics = { speed, time: ttft || 320, model: state.modelName };
-  session.messages.push({ role: 'assistant', content: fullText, metrics });
-  saveSessionsToStorage();
 }
 
 // DIRECT OLLAMA BACKEND STACK
-async function sendOllamaDirectRequest(messages, textElement, startTime, messageRow) {
-  const formattedMessages = [
-    { role: 'system', content: state.systemPrompt },
-    ...messages
-  ];
+async function sendOllamaDirectRequest(messages, sessionId) {
+  const s = state.activeStreams[sessionId];
+  try {
+    const formattedMessages = [
+      { role: 'system', content: state.systemPrompt },
+      ...messages
+    ];
 
-  const response = await fetch(`${state.ollamaUrl}/api/chat`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: state.modelName,
-      messages: formattedMessages,
-      options: { temperature: state.temperature },
-      stream: true
-    }),
-    signal: state.abortController.signal
-  });
+    const response = await fetch(`${state.ollamaUrl}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: state.modelName,
+        messages: formattedMessages,
+        options: { temperature: state.temperature },
+        stream: true
+      }),
+      signal: s.controller.signal
+    });
 
-  if (!response.ok) {
-    let detail = '';
-    try {
-      const errBody = await response.json();
-      detail = errBody.error || '';
-    } catch (e) { /* non-JSON error body */ }
-
-    if (response.status === 404 || /not found/i.test(detail)) {
-      throw new Error(`Model "${state.modelName}" is not pulled yet. Run: ollama pull ${state.modelName}`);
-    }
-    throw new Error(detail || `Ollama direct API error (${response.status}). Ensure Ollama is running at ${state.ollamaUrl}`);
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let fullText = '';
-  let ttft = 0;
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-
-    if (!ttft) ttft = Date.now() - startTime;
-
-    const chunkStr = decoder.decode(value);
-    const lines = chunkStr.split('\n').filter(Boolean);
-
-    for (const line of lines) {
+    if (!response.ok) {
+      let detail = '';
       try {
-        const json = JSON.parse(line);
-        if (json.message?.content) {
-          fullText += json.message.content;
-          textElement.innerHTML = marked.parse(fullText);
-          attachCodeBlockButtons(messageRow);
-          scrollToBottom();
-        }
-      } catch (e) { /* partial chunk */ }
-    }
-  }
+        const errBody = await response.json();
+        detail = errBody.error || '';
+      } catch (e) { /* non-JSON error body */ }
 
-  const session = getCurrentSession();
-  const metrics = { speed: 88, time: ttft || 280, model: state.modelName };
-  session.messages.push({ role: 'assistant', content: fullText, metrics });
-  saveSessionsToStorage();
+      if (response.status === 404 || /not found/i.test(detail)) {
+        throw new Error(`Model "${state.modelName}" is not pulled yet. Run: ollama pull ${state.modelName}`);
+      }
+      throw new Error(detail || `Ollama direct API error (${response.status}). Ensure Ollama is running at ${state.ollamaUrl}`);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      const chunkStr = decoder.decode(value);
+      const lines = chunkStr.split('\n').filter(Boolean);
+
+      for (const line of lines) {
+        try {
+          const json = JSON.parse(line);
+          if (json.message?.content) {
+            appendStreamChunk(sessionId, json.message.content);
+          }
+        } catch (e) { /* partial chunk */ }
+      }
+    }
+
+    finishStream(sessionId);
+  } catch (err) {
+    finishStream(sessionId, err.name === 'AbortError' ? { aborted: true } : { errorMessage: err.message });
+  }
 }
 
 // DEMO / SIMULATED ENGINE MODE
-async function sendSimulatedDemoResponse(prompt, textElement, startTime, messageRow) {
+async function sendSimulatedDemoResponse(prompt, sessionId) {
+  const s = state.activeStreams[sessionId];
   let demoResponse = '';
 
   if (state.currentMode === 'codegen') {
@@ -807,29 +962,22 @@ How can I help with your codebase today?`;
 
   // Stream output character by character
   const chunks = demoResponse.split(/(.{4})/g).filter(Boolean);
-  let fullText = '';
-  
+
   for (const chunk of chunks) {
-    if (!state.isGenerating) break;
+    if (s.controller.signal.aborted) {
+      finishStream(sessionId, { aborted: true });
+      return;
+    }
     await new Promise(r => setTimeout(r, 15));
-    fullText += chunk;
-    textElement.innerHTML = marked.parse(fullText);
-    attachCodeBlockButtons(messageRow);
-    scrollToBottom();
+    appendStreamChunk(sessionId, chunk);
   }
 
-  const session = getCurrentSession();
-  const metrics = { speed: 112, time: 210, model: 'qwen3-coder:30b (Demo)' };
-  session.messages.push({ role: 'assistant', content: fullText, metrics });
-  saveSessionsToStorage();
+  finishStream(sessionId);
 }
 
 function stopStreaming() {
-  if (state.abortController) {
-    state.abortController.abort();
-  }
-  state.isGenerating = false;
-  toggleGeneratingUI(false);
+  const s = state.activeStreams[state.currentSessionId];
+  if (s) s.controller.abort();
 }
 
 function toggleGeneratingUI(isGenerating) {
@@ -976,8 +1124,7 @@ async function handleLogin() {
     localStorage.setItem('roadmap_user_email', state.userEmail);
     localStorage.setItem('roadmap_auth_token', state.authToken);
 
-    DOM.userName.textContent = state.userEmail.split('@')[0];
-    DOM.userRole.textContent = 'FastAPI Auth • Logged In';
+    updateUIState();
     updateAdminUI();
 
     // Restore this account's chat history from the backend instead of starting blank
@@ -1010,8 +1157,7 @@ function handleLogout() {
   localStorage.removeItem('roadmap_auth_token');
   localStorage.removeItem('roadmap_user_email');
 
-  DOM.userName.textContent = 'Guest';
-  DOM.userRole.textContent = 'Not Logged In';
+  updateUIState();
   updateAdminUI();
 
   DOM.authEmail.value = '';
@@ -1047,12 +1193,15 @@ function exportChatSession() {
 }
 
 function updateUIState() {
-  if (state.userEmail) {
+  const isLoggedIn = !!state.userEmail;
+
+  DOM.backendStatusPill.classList.toggle('hidden', !isLoggedIn);
+  DOM.userProfileBar.classList.toggle('hidden', !isLoggedIn);
+  DOM.guestLoginBtn.classList.toggle('hidden', isLoggedIn);
+
+  if (isLoggedIn) {
     DOM.userName.textContent = state.userEmail.split('@')[0];
     DOM.userRole.textContent = 'FastAPI Auth • Logged In';
-  } else {
-    DOM.userName.textContent = 'Guest';
-    DOM.userRole.textContent = 'Not Logged In';
   }
 }
 

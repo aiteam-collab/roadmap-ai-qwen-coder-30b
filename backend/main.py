@@ -10,6 +10,11 @@ Features:
 """
 
 import time
+import json
+import sqlite3
+import hashlib
+import secrets
+import os
 import httpx
 from typing import List, Optional, Dict, Any
 from fastapi import FastAPI, Depends, HTTPException, status, Request
@@ -37,9 +42,48 @@ app.add_middleware(
 OLLAMA_BASE_URL = "http://localhost:11434"
 DEFAULT_MODEL = "qwen3-coder:30b"
 
-# In-Memory Storage for Demo (Auth & History)
-USERS_DB: Dict[str, str] = {"developer@roadmap.ai": "roadmap123"}
-HISTORY_DB: Dict[str, List[Dict[str, Any]]] = {}
+# SQLite Persistence (Auth & History) - stdlib only, no external DB server needed
+DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "roadmap.db")
+
+def get_db():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+def hash_password(password: str, salt: str) -> str:
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 100_000).hex()
+
+def init_db():
+    conn = get_db()
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS users (
+            email TEXT PRIMARY KEY,
+            password_hash TEXT NOT NULL,
+            salt TEXT NOT NULL
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS sessions (
+            id TEXT PRIMARY KEY,
+            user_email TEXT NOT NULL,
+            title TEXT,
+            mode TEXT,
+            created_at TEXT,
+            messages TEXT
+        )
+    """)
+    # Seed the original demo account, preserving prior default behavior
+    existing = conn.execute("SELECT 1 FROM users WHERE email = ?", ("developer@roadmap.ai",)).fetchone()
+    if not existing:
+        salt = secrets.token_hex(16)
+        conn.execute(
+            "INSERT INTO users (email, password_hash, salt) VALUES (?, ?, ?)",
+            ("developer@roadmap.ai", hash_password("roadmap123", salt), salt)
+        )
+    conn.commit()
+    conn.close()
+
+init_db()
 
 # Simple Rate Limiter Memory
 RATE_LIMIT_STORE: Dict[str, List[float]] = {}
@@ -115,9 +159,13 @@ async def login(payload: UserAuthRequest):
     email = payload.email
     password = payload.password
 
-    if email not in USERS_DB:
+    conn = get_db()
+    row = conn.execute("SELECT password_hash, salt FROM users WHERE email = ?", (email,)).fetchone()
+    conn.close()
+
+    if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No account found for this email. Please register first.")
-    if USERS_DB[email] != password:
+    if hash_password(password, row["salt"]) != row["password_hash"]:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect password.")
 
     token = f"eyJhbGciOiJIUzI1Ni...{int(time.time())}_{email}"
@@ -129,10 +177,20 @@ async def register(payload: UserAuthRequest):
     email = payload.email
     password = payload.password
 
-    if email in USERS_DB:
+    conn = get_db()
+    existing = conn.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone()
+    if existing:
+        conn.close()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An account with this email already exists. Please sign in instead.")
 
-    USERS_DB[email] = password
+    salt = secrets.token_hex(16)
+    conn.execute(
+        "INSERT INTO users (email, password_hash, salt) VALUES (?, ?, ?)",
+        (email, hash_password(password, salt), salt)
+    )
+    conn.commit()
+    conn.close()
+
     token = f"eyJhbGciOiJIUzI1Ni...{int(time.time())}_{email}"
     return AuthTokenResponse(access_token=token, email=email)
 
@@ -146,10 +204,19 @@ async def reset_password(payload: UserAuthRequest):
     email = payload.email
     new_password = payload.password
 
-    if email not in USERS_DB:
+    conn = get_db()
+    existing = conn.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone()
+    if not existing:
+        conn.close()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No account found for this email.")
 
-    USERS_DB[email] = new_password
+    salt = secrets.token_hex(16)
+    conn.execute(
+        "UPDATE users SET password_hash = ?, salt = ? WHERE email = ?",
+        (hash_password(new_password, salt), salt, email)
+    )
+    conn.commit()
+    conn.close()
     return ResetPasswordResponse(status="reset", email=email)
 
 @app.get("/api/v1/rate-limit-status")
@@ -201,7 +268,6 @@ async def create_chat_completion(payload: ChatCompletionRequest):
                     
                     async for chunk in response.aiter_text():
                         # Extract content delta from Ollama JSON line
-                        import json
                         for line in chunk.splitlines():
                             if line.strip():
                                 try:
@@ -220,17 +286,49 @@ async def create_chat_completion(payload: ChatCompletionRequest):
 @app.get("/api/v1/history")
 async def get_history(user_email: str = "developer@roadmap.ai"):
     """Fetch stored conversation sessions for user."""
-    return {"sessions": HISTORY_DB.get(user_email, [])}
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT id, title, mode, created_at, messages FROM sessions WHERE user_email = ? ORDER BY created_at DESC",
+        (user_email,)
+    ).fetchall()
+    conn.close()
+
+    sessions = [
+        {
+            "id": row["id"],
+            "title": row["title"],
+            "mode": row["mode"],
+            "createdAt": row["created_at"],
+            "messages": json.loads(row["messages"]) if row["messages"] else []
+        }
+        for row in rows
+    ]
+    return {"sessions": sessions}
 
 @app.post("/api/v1/history")
 async def save_history_session(session: Dict[str, Any], user_email: str = "developer@roadmap.ai"):
-    """Persist conversation session to FastAPI database."""
-    if user_email not in HISTORY_DB:
-        HISTORY_DB[user_email] = []
-    
-    # Update or insert session
-    HISTORY_DB[user_email] = [s for s in HISTORY_DB[user_email] if s.get("id") != session.get("id")]
-    HISTORY_DB[user_email].insert(0, session)
+    """Persist conversation session to SQLite database (upsert by session id)."""
+    conn = get_db()
+    conn.execute(
+        """
+        INSERT INTO sessions (id, user_email, title, mode, created_at, messages)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            title = excluded.title,
+            mode = excluded.mode,
+            messages = excluded.messages
+        """,
+        (
+            session.get("id"),
+            user_email,
+            session.get("title"),
+            session.get("mode"),
+            session.get("createdAt"),
+            json.dumps(session.get("messages", []))
+        )
+    )
+    conn.commit()
+    conn.close()
     return {"status": "saved", "session_id": session.get("id")}
 
 if __name__ == "__main__":
